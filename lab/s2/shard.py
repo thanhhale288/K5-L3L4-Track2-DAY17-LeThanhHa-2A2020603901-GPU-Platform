@@ -7,11 +7,16 @@ There are two separate problems in the code below.
 """
 from __future__ import annotations
 
+import hashlib
+
 
 def shard_key(parcel_id: str) -> str:
-    # parcel ids look like "HCM-0042-0000137": depot - route - sequence
-    return parcel_id.split("-")[0]
+    # parcel ids look like "HCM-0042-0000137": depot - route - sequence.
+    # The depot alone is skewed (HCM ~45 %); the full id is unique, so load spreads evenly.
+    return parcel_id
 
 
 def shard_of(key: str, n: int) -> int:
-    return hash(key) % n
+    # Built-in hash() is salted per process (PYTHONHASHSEED), so spawned workers disagree.
+    # A content hash gives every process the same answer.
+    return int.from_bytes(hashlib.blake2b(key.encode(), digest_size=8).digest(), "big") % n
