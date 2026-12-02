@@ -10,8 +10,9 @@ Mỗi lượt: **nút thắt thấy → đổi gì → số trước/sau → vì
 | baseline | — | 762 | 1581 | 5.12 | 0.3 | 1.000 | 1.927 | mốc |
 | gpu-preproc | resize + normalize lên GPU | 1151 | 3658 | 5.26 | 0.3 | 0.997 | 1.871 | giúp: train 1.51×, infer 2.31× |
 | infer-batch | `INFER_BATCH` 16 → 256 | 1092 | 8818 | 26.78 | 0.2 | 0.996 | 1.908 | giúp infer: 5.58×; train không đổi (nhiễu) |
+| amp | autocast fp16 + GradScaler (train + infer) | 1027 | 21201 | 9.90 | 0.2 | 0.996 | 1.905 | giúp infer: 13.41×; KHÔNG giúp train |
 
-Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json), [`bench_gpu-preproc.json`](../../results/s1/bench_gpu-preproc.json), [`bench_infer-batch.json`](../../results/s1/bench_infer-batch.json).
+Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json), [`bench_gpu-preproc.json`](../../results/s1/bench_gpu-preproc.json), [`bench_infer-batch.json`](../../results/s1/bench_infer-batch.json), [`bench_amp.json`](../../results/s1/bench_amp.json).
 
 ## Lượt 0 · baseline — chẩn đoán trước khi sửa
 
@@ -68,12 +69,35 @@ Số trước/sau
 - Đánh đổi đi kèm là độ trễ mỗi batch tăng theo kích thước batch (p50/p95 từ 3.68/5.26 ms → 26.46/26.78 ms), nhưng chi phí tính trên từng ảnh giảm mạnh.
 - Ở pha train (không đổi cấu hình ở lượt này), kết quả dao động nhẹ từ 1151 → 1092 img/s (1.43×, epoch 8.7 s → 9.2 s) do nhiễu đo lường tự nhiên trên GPU dùng chung.
 
-## Lượt 3 · chẩn đoán trước khi sửa
+## Lượt 3 · amp
+
+Chẩn đoán trước khi sửa
 
 Nút thắt mình thấy
 
 - Infer đã đạt mục tiêu (5.58× ≥ 3×), điểm nghẽn duy nhất còn lại là pha train mới đạt 1.43× (dưới ngưỡng ≥ 1.8×).
 - Train vẫn bị giới hạn bởi tính toán FP32 ở batch nhỏ (16) và đồng bộ host-device (`loss.item()` mỗi bước), nên lượt 3 cần tối ưu trực tiếp tốc độ train (tăng batch size train, dùng AMP FP16 trên Tensor Core của T4 và giảm đồng bộ từng bước).
+
+Đổi gì
+
+- Chỉ bật AMP: train chạy forward/loss trong `torch.autocast(fp16)` với `GradScaler`; infer chạy model trong autocast fp16 (tiền xử lý vẫn fp32). Commit `16b6972`, `pipeline_sha` `8d2d351481b317f3`.
+
+Số trước/sau
+
+- Bật AMP FP16 giúp infer bứt phá từ 8818 → 21201 img/s (13.41× baseline), đồng thời kéo độ trễ mỗi batch giảm gần 3 lần (p50/p95 từ 26.46/26.78 ms → 9.09/9.90 ms), cold 0.2 s và agreement 0.996 (≥ 0.98).
+- Tuy nhiên, train không tăng mà giảm nhẹ từ 1092 → 1027 img/s (1.35×, epoch 9.2 s → 9.7 s).
+
+Vì sao (thay đổi không giúp gì cho train)
+
+- Batch train vẫn giữ ở mức nhỏ (16) nên chi phí ép kiểu (cast) và GradScaler của AMP lớn hơn lợi ích tính toán trên Tensor Core, cộng thêm đồng bộ `loss.item()` mỗi bước.
+
+## Lượt 4 · chẩn đoán trước khi sửa
+
+Nút thắt mình thấy
+
+- Infer đã vượt xa mục tiêu (13.41× ≥ 3×), điểm nghẽn duy nhất còn lại là train (1.35×, cần ≥ 1.8×).
+- Với batch train 16 quá nhỏ, GPU T4 không đủ tải để khai thác AMP và vẫn bị chặn bởi chi phí khởi động kernel cùng đồng bộ host-device (`loss.item()`).
+- Lượt 4 cần tăng batch size train (và bỏ đồng bộ `loss.item()` mỗi bước) để tận dụng tối đa Tensor Core và đạt ngưỡng ≥ 1.8×.
 
 <!-- Lặp lại khối "Lượt N" cho mỗi tag tiếp theo. Bắt buộc có ít nhất một lượt KHÔNG giúp gì, kèm giải thích bằng số. -->
 
