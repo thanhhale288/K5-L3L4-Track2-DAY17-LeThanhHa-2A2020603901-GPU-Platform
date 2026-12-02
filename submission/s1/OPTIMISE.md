@@ -26,8 +26,8 @@ Số đo (từ lệnh, không sửa tay):
 
 Nút thắt mình thấy
 
-- Hiệu năng baseline đạt 1581 img/s ở pha inference, nhưng nút thắt cổ chai nằm ở khâu tiền xử lý dữ liệu trên CPU, chiếm khoảng 60% tổng thời gian thực thi.
-- Do tốc độ nạp dữ liệu không kịp, GPU T4 bị rơi vào trạng thái chờ (starvation), mức sử dụng chỉ đạt ~38%.
+- Hiệu năng baseline đạt 1581 img/s ở pha inference, nhưng nút thắt cổ chai nằm ở khâu tiền xử lý dữ liệu trên CPU, chiếm khoảng 60% tổng thời gian thực thi ở pha inference.
+- Do tốc độ nạp dữ liệu không kịp, GPU T4 bị rơi vào trạng thái chờ (starvation), mức sử dụng chỉ đạt ~38% (đo trong profile train).
 
 Mình định đổi gì trước và vì sao chọn nó trước
 
