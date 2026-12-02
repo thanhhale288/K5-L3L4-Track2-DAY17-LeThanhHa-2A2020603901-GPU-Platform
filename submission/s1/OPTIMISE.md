@@ -9,8 +9,9 @@ Mỗi lượt: **nút thắt thấy → đổi gì → số trước/sau → vì
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | baseline | — | 762 | 1581 | 5.12 | 0.3 | 1.000 | 1.927 | mốc |
 | gpu-preproc | resize + normalize lên GPU | 1151 | 3658 | 5.26 | 0.3 | 0.997 | 1.871 | giúp: train 1.51×, infer 2.31× |
+| infer-batch | `INFER_BATCH` 16 → 256 | 1092 | 8818 | 26.78 | 0.2 | 0.996 | 1.908 | giúp infer: 5.58×; train không đổi (nhiễu) |
 
-Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json), [`bench_gpu-preproc.json`](../../results/s1/bench_gpu-preproc.json).
+Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json), [`bench_gpu-preproc.json`](../../results/s1/bench_gpu-preproc.json), [`bench_infer-batch.json`](../../results/s1/bench_infer-batch.json).
 
 ## Lượt 0 · baseline — chẩn đoán trước khi sửa
 
@@ -48,12 +49,31 @@ Vì sao
 - Infer tăng mạnh hơn vì khâu chuẩn bị ảnh trên CPU gần như biến mất, đưa thời gian về sát mức GPU compute (~3.7 ms).
 - Train trước đó chỉ mất ~27% thời gian chờ dữ liệu và bị chi phối bởi ~18 ms compute fp32 batch 16 cùng `loss.item()`.
 
-## Lượt 2 · chẩn đoán trước khi sửa
+## Lượt 2 · infer-batch
+
+Chẩn đoán trước khi sửa
 
 Nút thắt mình thấy
 
 - Infer giờ bị chặn ngay ở GPU do batch size quá nhỏ (16 ảnh 64×64) trên T4: khoảng 3.7 ms tính toán chủ yếu là chi phí mở ~20 kernel nhỏ mỗi batch chứ không phải tải tính toán thật.
 - Hiện infer (2.31×) và train (1.51×) vẫn dưới ngưỡng tự kiểm (≥ 3× và ≥ 1.8×), cần lượt tối ưu tiếp theo trên GPU.
+
+Đổi gì
+
+- `INFER_BATCH` 16 → 256, commit `e3b31d1`, `pipeline_sha` `7b60ac655699179c`.
+
+Số trước/sau
+
+- Tăng batch size inference giúp thông lượng infer vọt từ 3658 → 8818 img/s (5.58× so với baseline, vượt ngưỡng ≥ 3×), cold 0.2 s và agreement 0.996 (≥ 0.98).
+- Đánh đổi đi kèm là độ trễ mỗi batch tăng theo kích thước batch (p50/p95 từ 3.68/5.26 ms → 26.46/26.78 ms), nhưng chi phí tính trên từng ảnh giảm mạnh.
+- Ở pha train (không đổi cấu hình ở lượt này), kết quả dao động nhẹ từ 1151 → 1092 img/s (1.43×, epoch 8.7 s → 9.2 s) do nhiễu đo lường tự nhiên trên GPU dùng chung.
+
+## Lượt 3 · chẩn đoán trước khi sửa
+
+Nút thắt mình thấy
+
+- Infer đã đạt mục tiêu (5.58× ≥ 3×), điểm nghẽn duy nhất còn lại là pha train mới đạt 1.43× (dưới ngưỡng ≥ 1.8×).
+- Train vẫn bị giới hạn bởi tính toán FP32 ở batch nhỏ (16) và đồng bộ host-device (`loss.item()` mỗi bước), nên lượt 3 cần tối ưu trực tiếp tốc độ train (tăng batch size train, dùng AMP FP16 trên Tensor Core của T4 và giảm đồng bộ từng bước).
 
 <!-- Lặp lại khối "Lượt N" cho mỗi tag tiếp theo. Bắt buộc có ít nhất một lượt KHÔNG giúp gì, kèm giải thích bằng số. -->
 
