@@ -1,0 +1,56 @@
+# Tầng GPU: OCR (detector + recognizer) trên 1 T4 dành riêng mỗi pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ocr-gpu
+  namespace: invoice-ocr
+  labels: {app: ocr-gpu, tier: gpu}
+spec:
+  replicas: 1                      # KEDA điều chỉnh 1..5 (xem ocr-gpu-scaledobject.yaml)
+  selector:
+    matchLabels: {app: ocr-gpu}
+  template:
+    metadata:
+      labels: {app: ocr-gpu, tier: gpu}
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-t4
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      terminationGracePeriodSeconds: 60     # xử lý nốt batch đang chạy trước khi tắt
+      containers:
+        - name: ocr
+          image: registry.example.com/invoice-ocr/ocr-gpu:1.4.0
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: MAX_SIDE_PX, value: "1024"}
+            - {name: MAX_BATCH, value: "16"}
+            - {name: QUEUE_URL, value: "redis://queue.invoice-ocr:6379/0"}
+          resources:
+            requests: {cpu: "2", memory: 6Gi, nvidia.com/gpu: 1}
+            limits: {memory: 8Gi, nvidia.com/gpu: 1}
+          # Cold start ~60 s (kéo image + CUDA context + load weights): cho phép tới 120 s.
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 24
+          # /ready chỉ trả 200 sau khi weights đã nằm trên GPU và chạy xong 1 batch khởi động.
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 15
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ocr-gpu
+  namespace: invoice-ocr
+spec:
+  selector: {app: ocr-gpu}
+  ports:
+    - {name: http, port: 80, targetPort: http}

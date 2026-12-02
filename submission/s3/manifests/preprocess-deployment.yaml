@@ -1,0 +1,46 @@
+# Tầng CPU: deskew + crop + giới hạn cạnh dài 1024 px. Mỗi pod 1 process Python (GIL),
+# scale bằng số pod thay vì thêm thread.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: preprocess
+  namespace: invoice-ocr
+  labels: {app: preprocess, tier: cpu}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: preprocess}
+  template:
+    metadata:
+      labels: {app: preprocess, tier: cpu}
+    spec:
+      containers:
+        - name: preprocess
+          image: registry.example.com/invoice-ocr/preprocess:1.4.0
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: MAX_SIDE_PX, value: "1024"}
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {cpu: "1", memory: 2Gi}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: preprocess
+  namespace: invoice-ocr
+spec:
+  scaleTargetRef:
+    name: preprocess
+  minReplicaCount: 2
+  maxReplicaCount: 8
+  triggers:
+    - type: redis
+      metadata:
+        address: queue.invoice-ocr:6379
+        listName: preprocess-jobs
+        listLength: "7"            # X·ρ = 10 × 0.7

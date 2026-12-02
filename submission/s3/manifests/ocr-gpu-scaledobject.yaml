@@ -1,0 +1,27 @@
+# Scale ocr-gpu theo độ sâu hàng đợi, không theo CPU (pod GPU chờ batch nên CPU thấp dù quá tải).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: ocr-gpu
+  namespace: invoice-ocr
+spec:
+  scaleTargetRef:
+    name: ocr-gpu
+  minReplicaCount: 1
+  maxReplicaCount: 5
+  pollingInterval: 5
+  cooldownPeriod: 120              # giữ GPU ≥ 2 lần cold start trước khi bỏ, tránh trả cold start hai lần
+  triggers:
+    # 12 job/replica = X·ρ = 20 rps × 0.6 trong 1 s.
+    - type: redis
+      metadata:
+        address: queue.invoice-ocr:6379
+        listName: ocr-jobs
+        listLength: "12"
+    # Bật trước đợt chốt sổ 17:00 vì cold start 60 s chậm hơn đợt tăng tải.
+    - type: cron
+      metadata:
+        timezone: Asia/Ho_Chi_Minh
+        start: 45 16 * * *
+        end: 15 19 * * *
+        desiredReplicas: "5"

@@ -1,0 +1,84 @@
+# Section 3 · machine-readable half of the design. The checker recomputes every number here.
+# Explanation (why) lives in DESIGN.md.
+app:
+  name: "OCR hóa đơn cho 3,000 cửa hàng nhỏ"
+  one_line: "Chủ cửa hàng chụp hóa đơn nhập hàng bằng điện thoại; hệ thống đọc chữ, tách nhà cung cấp, dòng hàng, tổng tiền, VAT và đưa vào sổ kho."
+load:
+  peak_rps: 50          # 360,000 hóa đơn trong 2 giờ chốt sổ / 7,200 s
+  peak_to_avg: 3.6      # trung bình 600,000 / 43,200 s mở cửa = 13.9 rps
+  slo_p95_ms: 3000
+  assumption_why: "Pilot 30 cửa hàng → 100× = 3,000 cửa hàng. Mỗi cửa hàng ~200 hóa đơn/ngày = 600,000/ngày; ~60% được chụp dồn lúc chốt sổ 17:00–19:00 nên peak = 360,000 / 7,200 s = 50 rps. SLO 3 s vì chủ cửa hàng đứng chờ kết quả trên điện thoại."
+tiers:
+  - name: upload-api
+    kind: Deployment
+    bound: io
+    load_share: 1.0
+    per_replica_rps: 100      # async IO: nhận ảnh, ghi object storage, đẩy job vào queue
+    target_util: 0.7
+    replicas_peak: 1          # ceil(50 / (100 * 0.7))
+    replicas_min: 1
+    latency_s: 0.05
+    in_flight: 2.5            # 50 * 0.05
+    cold_start_s: 5
+    scale_signal: concurrency
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: preprocess
+    kind: Deployment
+    bound: cpu
+    load_share: 1.0
+    per_replica_rps: 10       # 1 process Python/pod: deskew + crop + resize ~100 ms/ảnh
+    target_util: 0.7
+    replicas_peak: 8          # ceil(50 / (10 * 0.7))
+    replicas_min: 2
+    latency_s: 0.1
+    in_flight: 5.0            # 50 * 0.1
+    cold_start_s: 5
+    scale_signal: queue_depth
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: ocr-gpu
+    kind: Deployment
+    bound: gpu
+    load_share: 1.0
+    per_replica_rps: 20       # từ X_gpu S1 (21,480 img/s ở 64×64) ÷ 256 (ảnh 1024×1024) ÷ 4 (detector + recognizer nặng hơn ResNet-18)
+    target_util: 0.6
+    replicas_peak: 5          # ceil(50 / (20 * 0.6))
+    replicas_min: 1
+    latency_s: 0.4            # chờ gom batch + detect + recognize
+    in_flight: 20.0           # 50 * 0.4
+    cold_start_s: 60          # kéo image + khởi động CUDA + load weights (S1 chỉ đo load weights: 0.19 s)
+    scale_signal: queue_depth
+    gpu: {type: nvidia-t4, per_replica: 1, sharing: dedicated}
+  - name: field-extract
+    kind: Deployment
+    bound: cpu
+    load_share: 1.0
+    per_replica_rps: 25       # luật + model nhỏ trên CPU: tách nhà cung cấp, dòng hàng, tổng, VAT
+    target_util: 0.7
+    replicas_peak: 3          # ceil(50 / (25 * 0.7))
+    replicas_min: 1
+    latency_s: 0.05
+    in_flight: 2.5            # 50 * 0.05
+    cold_start_s: 10
+    scale_signal: queue_depth
+    gpu: {type: none, per_replica: 0, sharing: none}
+evidence:
+  from_s1: {X_gpu_img_s: 21480.39764419178, T_cold_s: 0.19351039699995454}
+  from_s2: {queue_policy_p95_wait_s: 1, cpu_policy_p95_wait_s: 134}
+cost:
+  gpu_hour_usd: 0.53            # 1× T4 kèm VM nhỏ, on-demand (giả định giá cloud)
+  gpu_hours_per_day_min: 24     # 1 replica ocr-gpu chạy cả ngày
+  gpu_hours_per_day_peak: 32    # 5 GPU × 2 h chốt sổ + 1 GPU × 22 h còn lại
+  usd_per_1k_requests: 0.028    # 32 × 0.53 / 600 (nghìn hóa đơn/ngày), chỉ tính GPU
+failure_modes:
+  - what: "Ảnh chụp lúc chốt sổ thiếu sáng, mờ, nghiêng nên OCR đọc sai tổng tiền"
+    detect: "Độ tin cậy OCR trung vị theo cửa hàng giảm; tỷ lệ hóa đơn có tổng dòng hàng ≠ tổng tiền tăng"
+    respond: "Kiểm tra độ nét ngay trên app và yêu cầu chụp lại; hóa đơn độ tin cậy thấp chuyển sang hàng đợi duyệt tay"
+  - what: "Đợt chốt sổ 17:00 tăng tải nhanh hơn thời gian bật GPU mới (~60 s cold start)"
+    detect: "Độ sâu queue ocr-gpu và tuổi job cũ nhất vượt 3 s; số replica Starting > 0 trong lúc queue tăng"
+    respond: "Scale theo lịch lên 5 GPU từ 16:45 trước giờ chốt sổ; queue có ưu tiên để hóa đơn mới chụp không bị chặn bởi lô tải lên hàng loạt"
+  - what: "Nhà cung cấp đổi mẫu hóa đơn điện tử (bố cục VAT mới) nên field-extract tách sai trường"
+    detect: "Tỷ lệ lỗi kiểm tra hợp lệ (thiếu mã số thuế, tổng không khớp) tăng theo từng nhà cung cấp"
+    respond: "Tự chuyển mẫu lỗi sang duyệt tay, gom mẫu mới để cập nhật luật/huấn luyện lại; cảnh báo cửa hàng bị ảnh hưởng"
+  - what: "Ảnh 12 MP gốc từ điện thoại mới làm GPU hết VRAM, pod bị OOMKilled và khởi động lại"
+    detect: "Số lần restart và sự kiện OOMKilled của pod ocr-gpu; lỗi CUDA OOM trong log"
+    respond: "preprocess giới hạn cạnh dài ≤ 1024 px trước khi gửi GPU; batch theo tổng số pixel thay vì số ảnh"
