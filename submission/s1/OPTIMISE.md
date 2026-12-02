@@ -8,9 +8,9 @@ Mỗi lượt: **nút thắt thấy → đổi gì → số trước/sau → vì
 | Tag | Đổi gì | Train img/s | Infer img/s | p95 (ms) | Cold (s) | Agreement | Loss tail | Kết luận |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | baseline | — | 762 | 1581 | 5.12 | 0.3 | 1.000 | 1.927 | mốc |
-| gpu-preproc | | | | | | | | |
+| gpu-preproc | resize + normalize lên GPU | 1151 | 3658 | 5.26 | 0.3 | 0.997 | 1.871 | giúp: train 1.51×, infer 2.31× |
 
-Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json).
+Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json), [`bench_gpu-preproc.json`](../../results/s1/bench_gpu-preproc.json).
 
 ## Lượt 0 · baseline — chẩn đoán trước khi sửa
 
@@ -33,19 +33,27 @@ Mình định đổi gì trước và vì sao chọn nó trước
 
 ## Lượt 1 · gpu-preproc
 
-**Nút thắt nhắm tới** _(tự viết)_
+Đổi gì
 
->
+- `Dataset` trả ảnh uint8 32×32 thô; resize lên 64×64 và normalize làm theo batch trên GPU (`_gpu_prep`), commit `74a596c`, `pipeline_sha` `dc3ad8d4e9ead86f`.
 
-**Đổi gì:** _(tự viết: đổi ở đâu trong `pipeline.py`, commit nào)_
+Số trước/sau
 
->
+- Train tăng 762 → 1151 img/s (1.51×, epoch 13.1 s → 8.7 s).
+- Infer tăng 1581 → 3658 img/s (2.31×, ~10.1 ms → 4.4 ms/batch 16 ảnh).
+- Giữ p50/p95 ~3.68/5.26 ms, cold 0.3 s và agreement 0.997 (≥ 0.98).
 
-**Số trước/sau:** _(điền sau khi chạy `python run.py s1 bench --tag gpu-preproc`)_
+Vì sao
 
-**Vì sao số thay đổi như vậy** _(tự viết)_
+- Infer tăng mạnh hơn vì khâu chuẩn bị ảnh trên CPU gần như biến mất, đưa thời gian về sát mức GPU compute (~3.7 ms).
+- Train trước đó chỉ mất ~27% thời gian chờ dữ liệu và bị chi phối bởi ~18 ms compute fp32 batch 16 cùng `loss.item()`.
 
->
+## Lượt 2 · chẩn đoán trước khi sửa
+
+Nút thắt mình thấy
+
+- Infer giờ bị chặn ngay ở GPU do batch size quá nhỏ (16 ảnh 64×64) trên T4: khoảng 3.7 ms tính toán chủ yếu là chi phí mở ~20 kernel nhỏ mỗi batch chứ không phải tải tính toán thật.
+- Hiện infer (2.31×) và train (1.51×) vẫn dưới ngưỡng tự kiểm (≥ 3× và ≥ 1.8×), cần lượt tối ưu tiếp theo trên GPU.
 
 <!-- Lặp lại khối "Lượt N" cho mỗi tag tiếp theo. Bắt buộc có ít nhất một lượt KHÔNG giúp gì, kèm giải thích bằng số. -->
 
