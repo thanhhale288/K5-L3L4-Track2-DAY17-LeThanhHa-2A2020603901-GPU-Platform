@@ -1,0 +1,84 @@
+{
+  "what": "gloo all_reduce (sum, float32) on CPU vs 2(N-1)/N * S / B",
+  "reps": 7,
+  "warmup": 2,
+  "torch": "2.15.0",
+  "python": "3.13.9",
+  "machine": "arm64",
+  "cpu_count": 10,
+  "rows": [
+    {
+      "size_mb": 4,
+      "n": 2,
+      "measured_s": 0.0018131659599021077,
+      "ring_pred_s": 0.002566667040809989,
+      "ratio_measured_over_pred": 0.7064281930896298,
+      "p2p_bandwidth_GBps": 1.6341441773750136
+    },
+    {
+      "size_mb": 4,
+      "n": 3,
+      "measured_s": 0.00349183299113065,
+      "ring_pred_s": 0.003422222721079985,
+      "ratio_measured_over_pred": 1.0203406603614324,
+      "p2p_bandwidth_GBps": 1.6341441773750136
+    },
+    {
+      "size_mb": 4,
+      "n": 4,
+      "measured_s": 0.005306415958330035,
+      "ring_pred_s": 0.0038500005612149835,
+      "ratio_measured_over_pred": 1.3782896583930462,
+      "p2p_bandwidth_GBps": 1.6341441773750136
+    },
+    {
+      "size_mb": 16,
+      "n": 2,
+      "measured_s": 0.006674957927316427,
+      "ring_pred_s": 0.0028993330197408795,
+      "ratio_measured_over_pred": 2.3022391294370816,
+      "p2p_bandwidth_GBps": 5.786577770048444
+    },
+    {
+      "size_mb": 16,
+      "n": 3,
+      "measured_s": 0.012252292013727129,
+      "ring_pred_s": 0.003865777359654506,
+      "ratio_measured_over_pred": 3.169425156657792,
+      "p2p_bandwidth_GBps": 5.786577770048444
+    },
+    {
+      "size_mb": 16,
+      "n": 4,
+      "measured_s": 0.016957957996055484,
+      "ring_pred_s": 0.004348999529611319,
+      "ratio_measured_over_pred": 3.899277955905196,
+      "p2p_bandwidth_GBps": 5.786577770048444
+    },
+    {
+      "size_mb": 64,
+      "n": 2,
+      "measured_s": 0.029984583030454814,
+      "ring_pred_s": 0.011977082933299243,
+      "ratio_measured_over_pred": 2.5034963185476724,
+      "p2p_bandwidth_GBps": 5.603105895962431
+    },
+    {
+      "size_mb": 64,
+      "n": 3,
+      "measured_s": 0.049429417005740106,
+      "ring_pred_s": 0.015969443911065657,
+      "ratio_measured_over_pred": 3.0952497332414395,
+      "p2p_bandwidth_GBps": 5.603105895962431
+    },
+    {
+      "size_mb": 64,
+      "n": 4,
+      "measured_s": 0.06904762506019324,
+      "ring_pred_s": 0.017965624399948865,
+      "ratio_measured_over_pred": 3.8433189697759556,
+      "p2p_bandwidth_GBps": 5.603105895962431
+    }
+  ],
+  "time": 1796208371.6846159
+}
