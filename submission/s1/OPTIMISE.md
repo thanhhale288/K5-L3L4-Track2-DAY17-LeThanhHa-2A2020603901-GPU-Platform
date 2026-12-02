@@ -11,8 +11,9 @@ Mỗi lượt: **nút thắt thấy → đổi gì → số trước/sau → vì
 | gpu-preproc | resize + normalize lên GPU | 1151 | 3658 | 5.26 | 0.3 | 0.997 | 1.871 | giúp: train 1.51×, infer 2.31× |
 | infer-batch | `INFER_BATCH` 16 → 256 | 1092 | 8818 | 26.78 | 0.2 | 0.996 | 1.908 | giúp infer: 5.58×; train không đổi (nhiễu) |
 | amp | autocast fp16 + GradScaler (train + infer) | 1027 | 21201 | 9.90 | 0.2 | 0.996 | 1.905 | giúp infer: 13.41×; KHÔNG giúp train |
+| train-batch32 | `BATCH_SIZE` 16 → 32 | 1974 | 21480 | 10.25 | 0.2 | 0.998 | 1.720 | giúp train: 2.59× (export) |
 
-Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json), [`bench_gpu-preproc.json`](../../results/s1/bench_gpu-preproc.json), [`bench_infer-batch.json`](../../results/s1/bench_infer-batch.json), [`bench_amp.json`](../../results/s1/bench_amp.json).
+Nguồn: [`bench_baseline.json`](../../results/s1/bench_baseline.json), [`profile_baseline_summary.json`](../../results/s1/profile_baseline_summary.json), [`bench_gpu-preproc.json`](../../results/s1/bench_gpu-preproc.json), [`bench_infer-batch.json`](../../results/s1/bench_infer-batch.json), [`bench_amp.json`](../../results/s1/bench_amp.json), [`bench_train-batch32.json`](../../results/s1/bench_train-batch32.json).
 
 ## Lượt 0 · baseline — chẩn đoán trước khi sửa
 
@@ -91,7 +92,9 @@ Vì sao (thay đổi không giúp gì cho train)
 
 - Batch train vẫn giữ ở mức nhỏ (16) nên chi phí ép kiểu (cast) và GradScaler của AMP lớn hơn lợi ích tính toán trên Tensor Core, cộng thêm đồng bộ `loss.item()` mỗi bước.
 
-## Lượt 4 · chẩn đoán trước khi sửa
+## Lượt 4 · train-batch32
+
+Chẩn đoán trước khi sửa
 
 Nút thắt mình thấy
 
@@ -99,8 +102,22 @@ Nút thắt mình thấy
 - Với batch train 16 quá nhỏ, GPU T4 không đủ tải để khai thác AMP và vẫn bị chặn bởi chi phí khởi động kernel cùng đồng bộ host-device (`loss.item()`).
 - Lượt 4 cần tăng batch size train (và bỏ đồng bộ `loss.item()` mỗi bước) để tận dụng tối đa Tensor Core và đạt ngưỡng ≥ 1.8×.
 
+Đổi gì
+
+- Chỉ đổi `BATCH_SIZE` 16 → 32 (số bước 625 → 313), giữ nguyên lr và AMP. Commit `61f0bfa`, `pipeline_sha` `93712f602e2a1e06`.
+
+Số trước/sau
+
+- Tăng batch size train lên 32 giúp train bứt phá từ 1027 → 1974 img/s (2.59× baseline, vượt ngưỡng ≥ 1.8×, epoch giảm còn 5.1 s, loss về 1.781 ở step 300).
+- Infer giữ mức cao 21480 img/s (13.59× baseline), p50/p95 9.32 / 10.25 ms, cold 0.2 s và agreement 0.998 (≥ 0.98).
+
+Vì sao
+
+- Train tăng mạnh vì batch lớn hơn giảm tần suất khởi động kernel/optimizer step trên mỗi ảnh và giúp GPU T4 khai thác hiệu quả AMP + Tensor Core hơn (ít bị lấn át bởi chi phí cast/GradScaler và đồng bộ host-device như ở batch 16).
+
 <!-- Lặp lại khối "Lượt N" cho mỗi tag tiếp theo. Bắt buộc có ít nhất một lượt KHÔNG giúp gì, kèm giải thích bằng số. -->
 
 ## Lượt được export
 
-_(tag chọn cho `python run.py s1 export`, và vì sao chọn nó — cân nhắc throughput, p95 và cold start dùng ở ② và ③)_
+- Chọn `train-batch32` vì đây là cấu hình hoàn chỉnh duy nhất đạt đồng thời cả hai ngưỡng tự kiểm trên T4 (train 2.59× ≥ 1.8× và infer 13.59× ≥ 3×) đồng thời giữ agreement cao nhất (0.998 ≥ 0.98) và cold 0.2 s.
+- Kết quả export: [`results/s1.json`](../../results/s1.json).
